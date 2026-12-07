@@ -26,6 +26,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
@@ -34,6 +37,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -55,6 +60,8 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.GraphicsQuality
 import com.example.data.PlayerProgressState
+import com.example.engine.glb.CacheSummary
+import com.example.engine.glb.LoadingProgressState
 import com.example.ui.theme.GoldenBright
 import com.example.ui.theme.GoldenMuted
 import com.example.ui.theme.GoldenParchment
@@ -64,13 +71,20 @@ import com.example.ui.theme.MidnightSurface
 import com.example.ui.theme.MidnightVoid
 import com.example.ui.theme.ParchmentCream
 import com.example.ui.theme.ParchmentSubtle
+import java.util.Locale
 
 @Composable
 fun MainMenuScreen(
     selectedQuality: GraphicsQuality,
     progress: PlayerProgressState,
+    cacheSummary: CacheSummary,
+    isPreDownloading: Boolean,
+    downloadProgress: LoadingProgressState,
     onSelectQuality: (GraphicsQuality) -> Unit,
+    onPreDownloadAssets: () -> Unit,
+    onClearCache: () -> Unit,
     onPlayClick: () -> Unit,
+    onQuickSafeModeClick: () -> Unit,
     onResetProgress: () -> Unit
 ) {
     Box(
@@ -122,12 +136,18 @@ fun MainMenuScreen(
                     MenuControlsCard(
                         selectedQuality = selectedQuality,
                         progress = progress,
+                        cacheSummary = cacheSummary,
+                        isPreDownloading = isPreDownloading,
+                        downloadProgress = downloadProgress,
                         onSelectQuality = onSelectQuality,
+                        onPreDownloadAssets = onPreDownloadAssets,
+                        onClearCache = onClearCache,
                         onPlayClick = onPlayClick,
+                        onQuickSafeModeClick = onQuickSafeModeClick,
                         onResetProgress = onResetProgress,
                         modifier = Modifier
                             .weight(1f)
-                            .widthIn(max = 460.dp)
+                            .widthIn(max = 480.dp)
                     )
                 }
             } else {
@@ -144,16 +164,22 @@ fun MainMenuScreen(
                         modifier = Modifier.fillMaxWidth(),
                         centered = true
                     )
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(20.dp))
                     MenuControlsCard(
                         selectedQuality = selectedQuality,
                         progress = progress,
+                        cacheSummary = cacheSummary,
+                        isPreDownloading = isPreDownloading,
+                        downloadProgress = downloadProgress,
                         onSelectQuality = onSelectQuality,
+                        onPreDownloadAssets = onPreDownloadAssets,
+                        onClearCache = onClearCache,
                         onPlayClick = onPlayClick,
+                        onQuickSafeModeClick = onQuickSafeModeClick,
                         onResetProgress = onResetProgress,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 460.dp)
+                            .widthIn(max = 480.dp)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                 }
@@ -247,8 +273,14 @@ private fun TitleCrestSection(
 private fun MenuControlsCard(
     selectedQuality: GraphicsQuality,
     progress: PlayerProgressState,
+    cacheSummary: CacheSummary,
+    isPreDownloading: Boolean,
+    downloadProgress: LoadingProgressState,
     onSelectQuality: (GraphicsQuality) -> Unit,
+    onPreDownloadAssets: () -> Unit,
+    onClearCache: () -> Unit,
     onPlayClick: () -> Unit,
+    onQuickSafeModeClick: () -> Unit,
     onResetProgress: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -260,7 +292,7 @@ private fun MenuControlsCard(
     ) {
         Column(
             modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
@@ -319,11 +351,112 @@ private fun MenuControlsCard(
                 color = ParchmentSubtle
             )
 
+            // 3D Asset Download & Cache Workflow Card
+            Surface(
+                color = MidnightDeep,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, GoldenMuted.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "3D GLB Asset Cache",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = GoldenBright
+                            )
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "Cached: %d / %d Models (%.1f MB)",
+                                    cacheSummary.cachedFiles,
+                                    cacheSummary.totalFiles,
+                                    cacheSummary.totalSizeMb
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ParchmentCream
+                            )
+                        }
+                        if (cacheSummary.cachedFiles > 0 && !isPreDownloading) {
+                            IconButton(
+                                onClick = onClearCache,
+                                modifier = Modifier.testTag("clear_cache_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Clear 3D Asset Cache",
+                                    tint = ParchmentSubtle
+                                )
+                            }
+                        }
+                    }
+
+                    if (isPreDownloading) {
+                        LinearProgressIndicator(
+                            progress = { downloadProgress.progressPercent / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(99.dp)),
+                            color = GoldenParchment,
+                            trackColor = MidnightSurface
+                        )
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "%d/%d (%d%%) • %.1f MB (%.1f MB/s)",
+                                downloadProgress.loadedCount,
+                                downloadProgress.totalCount,
+                                downloadProgress.progressPercent,
+                                downloadProgress.downloadedMb,
+                                downloadProgress.speedMbps
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GoldenBright
+                        )
+                    } else {
+                        OutlinedButton(
+                            onClick = onPreDownloadAssets,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("pre_download_assets_button"),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, GoldenParchment.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldenBright)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (cacheSummary.cachedFiles >= cacheSummary.totalFiles) {
+                                    "Verify All 3D Assets (15/15 Ready)"
+                                } else {
+                                    "Download & Cache All 3D Assets"
+                                },
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
             Button(
                 onClick = onPlayClick,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(54.dp)
                     .testTag("enter_village_button"),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -341,6 +474,25 @@ private fun MenuControlsCard(
                     text = "ENTER ANCIENT VILLAGE (PLAY)",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
                 )
+            }
+
+            OutlinedButton(
+                onClick = onQuickSafeModeClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("quick_safe_mode_button"),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, GoldenMuted.copy(alpha = 0.65f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldenBright)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Quick Play (Offline Safe Mode)")
             }
 
             if (progress.xp > 0 || progress.completedCount > 0) {

@@ -10,6 +10,7 @@ import com.example.data.InteractablePrompt
 import com.example.data.InteractableType
 import com.example.data.PlayerProgressState
 import com.example.engine.glb.GlbAssetId
+import com.example.engine.glb.GpuMaterial
 import com.example.engine.glb.GpuModel
 import com.example.engine.glb.GpuUploader
 import com.example.engine.glb.LoadedGlbData
@@ -162,6 +163,9 @@ class MindVerseRenderer(
         val loaded = pendingAssets
         pendingAssets = null
 
+        models.values.forEach { GpuUploader.deleteModel(it) }
+        models.clear()
+
         for (assetId in GlbAssetId.entries) {
             val data = loaded?.get(assetId)
             val gpuModel = if (data != null && data.meshes.isNotEmpty()) {
@@ -188,6 +192,7 @@ class MindVerseRenderer(
         val aspect = viewportWidth.toFloat() / viewportHeight.toFloat()
         val fov = if (aspect < 1f) 56f else 48f
         Matrix.perspectiveM(projMatrix, 0, fov, aspect, 0.25f, 340f)
+        updateCamera(0f)
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -204,9 +209,9 @@ class MindVerseRenderer(
             totalTimeSec += dt
             updatePhysics(dt)
             updateCowLoop(dt)
-            updateCamera(dt)
             if (bellSwingTimer > 0f) bellSwingTimer = max(0f, bellSwingTimer - dt)
         }
+        updateCamera(dt)
 
         renderScene()
         emitHudIfReady()
@@ -488,12 +493,14 @@ class MindVerseRenderer(
             GLES30.glUniform1f(uWind, wind)
 
             if (model.isSkinned && evaluator != null) {
-                GLES30.glUniformMatrix4fv(uJoints, 80, false, evaluator.jointMatrices, 0)
+                GLES30.glUniformMatrix4fv(uJoints, 54, false, evaluator.jointMatrices, 0)
             }
 
             for (mesh in model.meshes) {
                 GLES30.glUniform1i(uUseSkin, if (mesh.isSkinned && evaluator != null) 1 else 0)
-                val mat = model.materials.getOrNull(mesh.materialIndex) ?: model.materials.first()
+                val mat = model.materials.getOrNull(mesh.materialIndex)
+                    ?: model.materials.firstOrNull()
+                    ?: DEFAULT_GPU_MATERIAL
                 if (mat.doubleSided) GLES30.glDisable(GLES30.GL_CULL_FACE) else GLES30.glEnable(GLES30.GL_CULL_FACE)
                 GLES30.glUniform4fv(uBaseCol, 1, mat.baseColor, 0)
                 GLES30.glUniform1f(uMetallic, mat.metallic)
@@ -807,6 +814,15 @@ class MindVerseRenderer(
         models.values.forEach { GpuUploader.deleteModel(it) }
         models.clear()
         worldProps?.let { p ->
+            val propSimple = intArrayOf(
+                p.terrainMesh.vboId, p.terrainMesh.iboId,
+                p.waterMesh.vboId, p.waterMesh.iboId,
+                p.skyDomeMesh.vboId, p.skyDomeMesh.iboId,
+                p.crystalDomeMesh.vboId, p.crystalDomeMesh.iboId,
+                p.crystalCaseMesh.vboId, p.crystalCaseMesh.iboId,
+                p.crystalLanternGlassMesh.vboId, p.crystalLanternGlassMesh.iboId
+            )
+            GLES30.glDeleteBuffers(propSimple.size, propSimple, 0)
             GpuUploader.deleteModel(p.pedestalModel)
             GpuUploader.deleteModel(p.gateArchModel)
             GpuUploader.deleteModel(p.templeMandapaModel)
@@ -821,5 +837,16 @@ class MindVerseRenderer(
             GpuUploader.deleteModel(p.npcGuardModel)
         }
         worldProps = null
+    }
+
+    companion object {
+        private val DEFAULT_GPU_MATERIAL = GpuMaterial(
+            baseColor = floatArrayOf(0.8f, 0.8f, 0.8f, 1f),
+            metallic = 0f,
+            roughness = 0.6f,
+            textureId = 0,
+            doubleSided = false,
+            alphaCutoff = 0f
+        )
     }
 }

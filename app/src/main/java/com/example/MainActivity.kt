@@ -1,6 +1,5 @@
 package com.example
 
-import android.opengl.GLSurfaceView
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -21,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.engine.GlTextureView
 import com.example.engine.MindVerseRenderer
 import com.example.ui.ActiveModal
 import com.example.ui.AppScreen
@@ -62,6 +62,8 @@ fun MindVerseRoot(viewModel: GameViewModel) {
     val quality by viewModel.graphicsQuality.collectAsStateWithLifecycle()
     val progress by viewModel.progress.collectAsStateWithLifecycle()
     val loadingState by viewModel.loadingState.collectAsStateWithLifecycle()
+    val cacheSummary by viewModel.cacheSummary.collectAsStateWithLifecycle()
+    val isPreDownloading by viewModel.isPreDownloading.collectAsStateWithLifecycle()
     val hud by viewModel.hudSnapshot.collectAsStateWithLifecycle()
     val activeModal by viewModel.activeModal.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
@@ -72,8 +74,14 @@ fun MindVerseRoot(viewModel: GameViewModel) {
             MainMenuScreen(
                 selectedQuality = quality,
                 progress = progress,
+                cacheSummary = cacheSummary,
+                isPreDownloading = isPreDownloading,
+                downloadProgress = loadingState,
                 onSelectQuality = viewModel::setGraphicsQuality,
+                onPreDownloadAssets = viewModel::preDownloadAllAssets,
+                onClearCache = viewModel::clearAssetCache,
                 onPlayClick = { viewModel.startLoadingWorld(safeModeOnly = false) },
+                onQuickSafeModeClick = { viewModel.startLoadingWorld(safeModeOnly = true) },
                 onResetProgress = viewModel::resetSaveProgress
             )
         }
@@ -100,16 +108,15 @@ fun MindVerseRoot(viewModel: GameViewModel) {
             val context = LocalContext.current
             val lifecycleOwner = LocalLifecycleOwner.current
             val renderer = remember {
+                val initialAssets = viewModel.consumePendingAssets() ?: emptyMap()
                 MindVerseRenderer(
                     soundEffects = viewModel.soundEffects,
                     onHudUpdate = viewModel::updateHudFromRenderer
-                )
-            }
-
-            LaunchedEffect(Unit) {
-                val assets = viewModel.consumePendingAssets() ?: emptyMap()
-                renderer.setLoadedAssets(assets, progress)
-                viewModel.registerBellCallback { renderer.triggerBellRing() }
+                ).apply {
+                    this.quality = quality
+                    setLoadedAssets(initialAssets, progress)
+                    viewModel.registerBellCallback { triggerBellRing() }
+                }
             }
 
             LaunchedEffect(quality) {
@@ -124,14 +131,8 @@ fun MindVerseRoot(viewModel: GameViewModel) {
                 renderer.isSimulationPaused = activeModal != ActiveModal.None
             }
 
-            val glSurfaceView = remember {
-                GLSurfaceView(context).apply {
-                    setEGLContextClientVersion(3)
-                    setEGLConfigChooser(8, 8, 8, 8, 16, 0)
-                    preserveEGLContextOnPause = true
-                    setRenderer(renderer)
-                    renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-                }
+            val glTextureView = remember {
+                GlTextureView(context, renderer)
             }
 
             DisposableEffect(lifecycleOwner) {
@@ -140,13 +141,13 @@ fun MindVerseRoot(viewModel: GameViewModel) {
                         Lifecycle.Event.ON_PAUSE -> {
                             renderer.isSimulationPaused = true
                             viewModel.soundEffects.onPause()
-                            glSurfaceView.onPause()
+                            glTextureView.onPause()
                         }
                         Lifecycle.Event.ON_RESUME -> {
                             renderer.resetTimingOnResume()
                             renderer.isSimulationPaused = activeModal != ActiveModal.None
                             viewModel.soundEffects.onResume()
-                            glSurfaceView.onResume()
+                            glTextureView.onResume()
                         }
                         else -> Unit
                     }
@@ -154,14 +155,14 @@ fun MindVerseRoot(viewModel: GameViewModel) {
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose {
                     lifecycleOwner.lifecycle.removeObserver(observer)
-                    glSurfaceView.onPause()
-                    glSurfaceView.queueEvent { renderer.release() }
+                    glTextureView.onPause()
+                    glTextureView.queueEvent { renderer.release() }
                 }
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
                 AndroidView(
-                    factory = { glSurfaceView },
+                    factory = { glTextureView },
                     modifier = Modifier.fillMaxSize()
                 )
 

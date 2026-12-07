@@ -243,7 +243,7 @@ class SkeletonEvaluator(private val model: GpuModel) {
         for (r in model.rootNodes) dfs(r, null)
 
         val skin = model.skin ?: return
-        val count = min(80, skin.jointNodes.size)
+        val count = min(54, skin.jointNodes.size)
         for (j in 0 until count) {
             val jNode = skin.jointNodes[j]
             if (jNode in 0 until nodeCount) {

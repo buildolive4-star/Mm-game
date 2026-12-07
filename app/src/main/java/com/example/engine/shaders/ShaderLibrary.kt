@@ -68,7 +68,7 @@ layout(location = 4) in vec4 aWeights;
 uniform mat4 uMvp;
 uniform mat4 uModel;
 uniform int uUseSkinning;
-uniform mat4 uJointMatrices[80];
+uniform mat4 uJointMatrices[54];
 uniform float uTime;
 uniform float uWindStrength;
 uniform float uModelHeight;
@@ -82,7 +82,7 @@ void main() {
     vec3 localNorm = aNorm;
 
     if (uUseSkinning == 1) {
-        ivec4 j = ivec4(clamp(aJoints, 0.0, 79.0));
+        ivec4 j = ivec4(clamp(aJoints, vec4(0.0), vec4(53.0)));
         mat4 skinMat = aWeights.x * uJointMatrices[j.x]
                      + aWeights.y * uJointMatrices[j.y]
                      + aWeights.z * uJointMatrices[j.z]

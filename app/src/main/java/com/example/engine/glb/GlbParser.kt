@@ -17,7 +17,7 @@ object GlbParser {
     private const val GLB_MAGIC = 0x46546C67
     private const val CHUNK_JSON = 0x4E4F534A
     private const val CHUNK_BIN = 0x004E4942
-    private const val MAX_GPU_JOINTS = 80
+    private const val MAX_GPU_JOINTS = 54
 
     private class BufferViewDesc(
         val byteOffset: Int,
@@ -87,13 +87,22 @@ object GlbParser {
         val rootNodes = parseRootNodes(root, nodes.size)
 
         val skinsArr = root.optJSONArray("skins")
-        val skinData = if (!spec.stripHeavySkeleton && skinsArr != null && skinsArr.length() > 0) {
+        val rawSkin = if (!spec.stripHeavySkeleton && skinsArr != null && skinsArr.length() > 0) {
             parseSkin(skinsArr.getJSONObject(0), accessors, bufferViews, bin)
         } else {
             null
         }
-        val canUseSkin = skinData != null && skinData.jointNodes.size <= MAX_GPU_JOINTS
-        val activeSkin = if (canUseSkin) skinData else null
+        val (activeSkin, jointRemap) = if (rawSkin != null) {
+            if (rawSkin.jointNodes.size <= MAX_GPU_JOINTS) {
+                rawSkin to IntArray(rawSkin.jointNodes.size) { it }
+            } else if (spec == GlbAssetId.HERO_ARYAVEER) {
+                compactSkinToLimit(rawSkin, nodes, MAX_GPU_JOINTS)
+            } else {
+                null to IntArray(0)
+            }
+        } else {
+            null to IntArray(0)
+        }
 
         val animations = if (!spec.flattenStatic && (activeSkin != null || nodes.size <= 64)) {
             parseAnimations(root.optJSONArray("animations"), accessors, bufferViews, bin)
@@ -129,6 +138,7 @@ object GlbParser {
                 nodes = nodes,
                 worldMatrices = worldMatrices,
                 hasSkin = activeSkin != null,
+                jointRemap = jointRemap,
                 accessors = accessors,
                 bufferViews = bufferViews,
                 bin = bin,
@@ -165,6 +175,57 @@ object GlbParser {
             isSkinned = activeSkin != null,
             windSwayAmount = windSway
         )
+    }
+
+    private fun compactSkinToLimit(
+        rawSkin: GltfSkinData,
+        nodes: List<GltfNodeData>,
+        limit: Int
+    ): Pair<GltfSkinData, IntArray> {
+        val total = rawSkin.jointNodes.size
+        val parentOf = IntArray(nodes.size) { -1 }
+        for (i in nodes.indices) {
+            for (c in nodes[i].children) {
+                if (c in parentOf.indices) parentOf[c] = i
+            }
+        }
+        // Keep core non-finger bones first, then fill remaining up to limit
+        val isFinger = BooleanArray(total) { j ->
+            val name = nodes.getOrNull(rawSkin.jointNodes[j])?.name?.lowercase() ?: ""
+            name.contains("thumb") || name.contains("index") || name.contains("middle") ||
+                name.contains("ring") || name.contains("pinky") || name.contains("finger")
+        }
+        val keptIndices = ArrayList<Int>(limit)
+        for (j in 0 until total) if (!isFinger[j] && keptIndices.size < limit) keptIndices.add(j)
+        for (j in 0 until total) if (isFinger[j] && keptIndices.size < limit) keptIndices.add(j)
+
+        val oldToNew = IntArray(total) { -1 }
+        val newJointNodes = IntArray(keptIndices.size)
+        val newIbms = FloatArray(keptIndices.size * 16)
+        val nodeToNewJoint = HashMap<Int, Int>(keptIndices.size)
+        for ((newIdx, oldIdx) in keptIndices.withIndex()) {
+            oldToNew[oldIdx] = newIdx
+            newJointNodes[newIdx] = rawSkin.jointNodes[oldIdx]
+            nodeToNewJoint[rawSkin.jointNodes[oldIdx]] = newIdx
+            System.arraycopy(rawSkin.inverseBindMatrices, oldIdx * 16, newIbms, newIdx * 16, 16)
+        }
+        for (oldIdx in 0 until total) {
+            if (oldToNew[oldIdx] >= 0) continue
+            var cur = rawSkin.jointNodes[oldIdx]
+            var mapped = 0
+            while (cur in parentOf.indices) {
+                val p = parentOf[cur]
+                if (p < 0) break
+                val found = nodeToNewJoint[p]
+                if (found != null) {
+                    mapped = found
+                    break
+                }
+                cur = p
+            }
+            oldToNew[oldIdx] = mapped
+        }
+        return GltfSkinData(newJointNodes, newIbms) to oldToNew
     }
 
     private fun parseBufferViews(arr: JSONArray?): List<BufferViewDesc> {
@@ -259,7 +320,8 @@ object GlbParser {
         for (i in 0 until matsJson.length()) {
             val m = matsJson.getJSONObject(i)
             val pbr = m.optJSONObject("pbrMetallicRoughness")
-            val factorArr = pbr?.optJSONArray("baseColorFactor")
+            val specGloss = m.optJSONObject("extensions")?.optJSONObject("KHR_materials_pbrSpecularGlossiness")
+            val factorArr = pbr?.optJSONArray("baseColorFactor") ?: specGloss?.optJSONArray("diffuseFactor")
             val color = if (factorArr != null && factorArr.length() >= 4) {
                 floatArrayOf(
                     factorArr.getDouble(0).toFloat(),
@@ -272,7 +334,7 @@ object GlbParser {
             }
             val metallic = pbr?.optDouble("metallicFactor", 0.0)?.toFloat() ?: 0f
             val roughness = pbr?.optDouble("roughnessFactor", 0.65)?.toFloat() ?: 0.65f
-            val baseTexObj = pbr?.optJSONObject("baseColorTexture")
+            val baseTexObj = pbr?.optJSONObject("baseColorTexture") ?: specGloss?.optJSONObject("diffuseTexture")
             val texIndex = if (baseTexObj != null && texturesJson != null) {
                 val ti = baseTexObj.optInt("index", -1)
                 if (ti in 0 until texturesJson.length()) {
@@ -536,6 +598,7 @@ object GlbParser {
         nodes: List<GltfNodeData>,
         worldMatrices: Array<FloatArray>,
         hasSkin: Boolean,
+        jointRemap: IntArray,
         accessors: List<AccessorDesc>,
         bufferViews: List<BufferViewDesc>,
         bin: ByteBuffer,
@@ -611,10 +674,11 @@ object GlbParser {
                     verts[base + 7] = uvArr?.get(v * 2 + 1) ?: 0f
 
                     if (primSkinned && jointsArr != null && weightsArr != null) {
-                        verts[base + 8] = jointsArr[v * 4]
-                        verts[base + 9] = jointsArr[v * 4 + 1]
-                        verts[base + 10] = jointsArr[v * 4 + 2]
-                        verts[base + 11] = jointsArr[v * 4 + 3]
+                        for (c in 0 until 4) {
+                            val rawJ = jointsArr[v * 4 + c].toInt()
+                            val mappedJ = if (rawJ in jointRemap.indices) jointRemap[rawJ] else 0
+                            verts[base + 8 + c] = mappedJ.toFloat()
+                        }
                         val w0 = weightsArr[v * 4]
                         val w1 = weightsArr[v * 4 + 1]
                         val w2 = weightsArr[v * 4 + 2]

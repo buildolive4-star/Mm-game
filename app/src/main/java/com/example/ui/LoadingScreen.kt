@@ -109,20 +109,26 @@ fun LoadingScreen(
                     trackColor = MidnightSurface
                 )
 
-                // Elapsed & Estimated Remaining Time
+                // Elapsed, Speed/MB & Estimated Remaining Time
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = String.format(Locale.US, "Elapsed: %.1fs", state.elapsedSeconds),
+                        text = String.format(
+                            Locale.US,
+                            "Elapsed: %.1fs • %.1f MB (%.1f MB/s)",
+                            state.elapsedSeconds,
+                            state.downloadedMb,
+                            state.speedMbps
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = ParchmentCream
                     )
                     val etaText = if (state.loadedCount == 0) {
                         "ETA: calculating..."
                     } else {
-                        String.format(Locale.US, "Est. Remaining: %.1fs", state.estimatedRemainingSeconds)
+                        String.format(Locale.US, "ETA: %.1fs", state.estimatedRemainingSeconds)
                     }
                     Text(
                         text = etaText,

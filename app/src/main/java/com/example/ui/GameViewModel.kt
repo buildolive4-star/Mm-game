@@ -15,10 +15,12 @@ import com.example.data.MissionTask
 import com.example.data.MissionTaskId
 import com.example.data.NpcDialogue
 import com.example.data.PlayerProgressState
+import com.example.engine.glb.CacheSummary
 import com.example.engine.glb.GlbAssetId
 import com.example.engine.glb.GlbDownloader
 import com.example.engine.glb.LoadedGlbData
 import com.example.engine.glb.LoadingProgressState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class AppScreen {
     MAIN_MENU,
@@ -59,6 +62,12 @@ class GameViewModel @JvmOverloads constructor(
     private val _loadingState = MutableStateFlow(LoadingProgressState())
     val loadingState: StateFlow<LoadingProgressState> = _loadingState.asStateFlow()
 
+    private val _cacheSummary = MutableStateFlow(CacheSummary(0, GlbAssetId.entries.size, 0f))
+    val cacheSummary: StateFlow<CacheSummary> = _cacheSummary.asStateFlow()
+
+    private val _isPreDownloading = MutableStateFlow(false)
+    val isPreDownloading: StateFlow<Boolean> = _isPreDownloading.asStateFlow()
+
     private val _hudSnapshot = MutableStateFlow(HudSnapshot())
     val hudSnapshot: StateFlow<HudSnapshot> = _hudSnapshot.asStateFlow()
 
@@ -78,12 +87,56 @@ class GameViewModel @JvmOverloads constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), PlayerProgressState())
 
     private var loadingJob: Job? = null
+    private var preDownloadJob: Job? = null
     private var toastJob: Job? = null
     private var pendingBellCallback: (() -> Unit)? = null
 
     @Volatile
     var pendingGlbAssets: Map<GlbAssetId, LoadedGlbData>? = null
         private set
+
+    init {
+        refreshCacheSummary()
+    }
+
+    fun refreshCacheSummary() {
+        viewModelScope.launch {
+            _cacheSummary.value = withContext(Dispatchers.IO) {
+                downloader.getCacheSummary()
+            }
+        }
+    }
+
+    fun preDownloadAllAssets() {
+        if (_isPreDownloading.value) return
+        soundEffects.playUiClick()
+        _isPreDownloading.value = true
+        _loadingState.value = LoadingProgressState(
+            statusLines = listOf("Starting background 3D asset download...")
+        )
+        preDownloadJob?.cancel()
+        preDownloadJob = viewModelScope.launch {
+            try {
+                val summary = downloader.downloadOnlyAllAssets { state ->
+                    _loadingState.value = state
+                }
+                _cacheSummary.value = summary
+            } finally {
+                _isPreDownloading.value = false
+            }
+        }
+    }
+
+    fun clearAssetCache() {
+        if (_isPreDownloading.value) return
+        soundEffects.playUiClick()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                downloader.clearCorruptOrAllCache()
+            }
+            refreshCacheSummary()
+        }
+    }
 
     fun setGraphicsQuality(quality: GraphicsQuality) {
         soundEffects.playUiClick()
@@ -94,6 +147,8 @@ class GameViewModel @JvmOverloads constructor(
 
     fun startLoadingWorld(safeModeOnly: Boolean = false) {
         soundEffects.playUiClick()
+        preDownloadJob?.cancel()
+        _isPreDownloading.value = false
         loadingJob?.cancel()
         _screen.value = AppScreen.LOADING
         _loadingState.value = LoadingProgressState()
@@ -102,7 +157,8 @@ class GameViewModel @JvmOverloads constructor(
                 _loadingState.value = state
             }
             pendingGlbAssets = loaded
-            delay(350L)
+            _cacheSummary.value = withContext(Dispatchers.IO) { downloader.getCacheSummary() }
+            delay(250L)
             _screen.value = AppScreen.IN_GAME
         }
     }

@@ -1,0 +1,6 @@
+{
+  "name": "MindVerse",
+  "description": "3D mobile-first open-world educational adventure RPG exploring Materia Medica in the Ancient Village.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
